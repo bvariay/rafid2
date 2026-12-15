@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../db.dart';
 import '../fmt.dart';
 import 'customers_screen.dart';
+import 'receipt.dart';
 
 class SalesScreen extends StatefulWidget {
   const SalesScreen({super.key});
@@ -109,7 +110,11 @@ class _SalesScreenState extends State<SalesScreen> {
       _method = 'cash';
       _customer = null;
     });
-    _snack('تم حفظ الفاتورة رقم $id');
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('تم حفظ الفاتورة رقم $id'),
+      duration: const Duration(seconds: 8),
+      action: SnackBarAction(label: 'طباعة', onPressed: () => showReceipt(context, id)),
+    ));
     _focus.requestFocus();
   }
 

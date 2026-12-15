@@ -282,9 +282,14 @@ class _StatementDialogState extends State<_StatementDialog> {
                         for (final e in _entries)
                           ListTile(
                             dense: true,
-                            leading: Icon(e['kind'] == 'sale' ? Icons.shopping_cart : Icons.payments,
+                            leading: Icon(
+                                e['kind'] == 'sale'
+                                    ? Icons.shopping_cart
+                                    : (e['kind'] == 'return' ? Icons.undo : Icons.payments),
                                 color: e['kind'] == 'sale' ? err : Colors.green),
-                            title: Text(e['kind'] == 'sale' ? 'فاتورة آجلة #${e['ref']}' : 'دفعة'),
+                            title: Text(e['kind'] == 'sale'
+                                ? 'فاتورة آجلة #${e['ref']}'
+                                : (e['kind'] == 'return' ? 'مرتجع من فاتورة #${e['ref']}' : 'دفعة')),
                             subtitle: Text(shortDate(e['d'])),
                             trailing: Text(
                                 '${e['kind'] == 'sale' ? '+' : '-'}${money(e['amount'] as num)}'),

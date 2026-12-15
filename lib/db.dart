@@ -43,7 +43,7 @@ class Db {
     final path = p.join(dir.path, 'saed_pos.db');
     final db = await databaseFactoryFfi.openDatabase(
       path,
-      options: OpenDatabaseOptions(version: 2, onCreate: _create, onUpgrade: _upgrade),
+      options: OpenDatabaseOptions(version: 3, onCreate: _create, onUpgrade: _upgrade),
     );
     _db = db;
     return db;
@@ -82,6 +82,7 @@ class Db {
         cost REAL NOT NULL
       )""");
     await _createPhase2(db);
+    await _createPhase3(db);
   }
 
   static Future<void> _upgrade(Database db, int oldVersion, int newVersion) async {
@@ -89,6 +90,29 @@ class Db {
       await db.execute('ALTER TABLE sales ADD COLUMN customer_id INTEGER');
       await _createPhase2(db);
     }
+    if (oldVersion < 3) {
+      await _createPhase3(db);
+    }
+  }
+
+  static Future<void> _createPhase3(Database db) async {
+    await db.execute("""
+      CREATE TABLE sale_returns(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sale_id INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        total REAL NOT NULL
+      )""");
+    await db.execute("""
+      CREATE TABLE sale_return_items(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        return_id INTEGER NOT NULL,
+        product_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        qty REAL NOT NULL,
+        price REAL NOT NULL,
+        cost REAL NOT NULL
+      )""");
   }
 
   static Future<void> _createPhase2(Database db) async {
@@ -246,9 +270,18 @@ class Db {
         [start]);
     final discounts = await db.rawQuery(
         'SELECT COALESCE(SUM(discount),0) AS d FROM sales WHERE created_at >= ?', [start]);
+    final retTotal = await db.rawQuery(
+        'SELECT COALESCE(SUM(total),0) AS v FROM sale_returns WHERE created_at >= ?', [start]);
+    final retProfit = await db.rawQuery(
+        """SELECT COALESCE(SUM((i.price - i.cost) * i.qty),0) AS v
+           FROM sale_return_items i JOIN sale_returns r ON r.id = i.return_id
+           WHERE r.created_at >= ?""",
+        [start]);
     final c = (sales.first['c'] as num).toInt();
-    final t = (sales.first['t'] as num).toDouble();
-    final pr = (profit.first['p'] as num).toDouble() - (discounts.first['d'] as num).toDouble();
+    final t = (sales.first['t'] as num).toDouble() - (retTotal.first['v'] as num).toDouble();
+    final pr = (profit.first['p'] as num).toDouble() -
+        (discounts.first['d'] as num).toDouble() -
+        (retProfit.first['v'] as num).toDouble();
     return DayStats(c, t, pr);
   }
   // ---- customers --------------------------------------------------------------
@@ -258,7 +291,9 @@ class Db {
     return db.rawQuery("""
       SELECT c.*,
         COALESCE((SELECT SUM(total) FROM sales WHERE customer_id = c.id AND method = 'credit'), 0)
-        - COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id), 0) AS balance
+        - COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id), 0)
+        - COALESCE((SELECT SUM(r.total) FROM sale_returns r JOIN sales s ON s.id = r.sale_id
+                    WHERE s.customer_id = c.id AND s.method = 'credit'), 0) AS balance
       FROM customers c
       WHERE c.name LIKE ? OR COALESCE(c.phone, '') LIKE ?
       ORDER BY c.name""", [q, q]);
@@ -297,7 +332,11 @@ class Db {
       UNION ALL
       SELECT created_at AS d, 'payment' AS kind, amount AS amount, id AS ref
         FROM customer_payments WHERE customer_id = ?
-      ORDER BY d DESC""", [customerId, customerId]);
+      UNION ALL
+      SELECT r.created_at AS d, 'return' AS kind, r.total AS amount, r.sale_id AS ref
+        FROM sale_returns r JOIN sales s ON s.id = r.sale_id
+        WHERE s.customer_id = ? AND s.method = 'credit'
+      ORDER BY d DESC""", [customerId, customerId, customerId]);
   }
 
   // ---- suppliers & purchases --------------------------------------------------
@@ -382,7 +421,9 @@ class Db {
     final db = await instance;
     final r = await db.rawQuery("""
       SELECT COALESCE((SELECT SUM(total) FROM sales WHERE method = 'credit' AND customer_id IS NOT NULL), 0)
-           - COALESCE((SELECT SUM(amount) FROM customer_payments), 0) AS v""");
+           - COALESCE((SELECT SUM(amount) FROM customer_payments), 0)
+           - COALESCE((SELECT SUM(r.total) FROM sale_returns r JOIN sales s ON s.id = r.sale_id
+                       WHERE s.method = 'credit' AND s.customer_id IS NOT NULL), 0) AS v""");
     return (r.first['v'] as num).toDouble();
   }
 
@@ -392,5 +433,70 @@ class Db {
       SELECT COALESCE((SELECT SUM(total - paid) FROM purchases WHERE supplier_id IS NOT NULL), 0)
            - COALESCE((SELECT SUM(amount) FROM supplier_payments), 0) AS v""");
     return (r.first['v'] as num).toDouble();
+  }
+
+  // ---- invoices & returns -----------------------------------------------------
+  static Future<List<Map<String, Object?>>> salesList({int limit = 300}) async {
+    final db = await instance;
+    return db.rawQuery("""
+      SELECT s.*, c.name AS customer_name,
+        COALESCE((SELECT SUM(total) FROM sale_returns WHERE sale_id = s.id), 0) AS returned
+      FROM sales s LEFT JOIN customers c ON c.id = s.customer_id
+      ORDER BY s.id DESC LIMIT ?""", [limit]);
+  }
+
+  static Future<Map<String, Object?>?> saleById(int id) async {
+    final db = await instance;
+    final rows = await db.rawQuery("""
+      SELECT s.*, c.name AS customer_name,
+        COALESCE((SELECT SUM(total) FROM sale_returns WHERE sale_id = s.id), 0) AS returned
+      FROM sales s LEFT JOIN customers c ON c.id = s.customer_id
+      WHERE s.id = ?""", [id]);
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  static Future<List<Map<String, Object?>>> saleItems(int saleId) async {
+    final db = await instance;
+    return db.query('sale_items', where: 'sale_id = ?', whereArgs: [saleId], orderBy: 'id');
+  }
+
+  /// Items of a sale with the quantity still available for return.
+  static Future<List<Map<String, Object?>>> saleReturnable(int saleId) async {
+    final db = await instance;
+    return db.rawQuery("""
+      SELECT i.product_id AS product_id, i.name AS name, i.price AS price, i.cost AS cost,
+        SUM(i.qty) - COALESCE((
+          SELECT SUM(ri.qty) FROM sale_return_items ri
+          JOIN sale_returns r ON r.id = ri.return_id
+          WHERE r.sale_id = ? AND ri.product_id = i.product_id), 0) AS remaining
+      FROM sale_items i WHERE i.sale_id = ?
+      GROUP BY i.product_id, i.name, i.price, i.cost""", [saleId, saleId]);
+  }
+
+  /// Each line: product_id, name, qty, price, cost.
+  static Future<int> saveReturn(int saleId, List<Map<String, Object?>> lines) async {
+    final db = await instance;
+    final total = lines.fold<double>(
+        0, (s, l) => s + (l['qty'] as num).toDouble() * (l['price'] as num).toDouble());
+    return db.transaction<int>((txn) async {
+      final id = await txn.insert('sale_returns', {
+        'sale_id': saleId,
+        'created_at': DateTime.now().toIso8601String(),
+        'total': total,
+      });
+      for (final l in lines) {
+        await txn.insert('sale_return_items', {
+          'return_id': id,
+          'product_id': l['product_id'],
+          'name': l['name'],
+          'qty': l['qty'],
+          'price': l['price'],
+          'cost': l['cost'],
+        });
+        await txn.rawUpdate('UPDATE products SET stock = stock + ? WHERE id = ?',
+            [l['qty'], l['product_id']]);
+      }
+      return id;
+    });
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../widgets.dart';
 import 'customers_screen.dart';
+import 'invoices_screen.dart';
 import 'suppliers_screen.dart';
 import 'products_screen.dart';
 import 'reports_screen.dart';
@@ -28,28 +29,39 @@ class _ShellState extends State<Shell> {
       const ProductsScreen(),
       const CustomersScreen(),
       const SuppliersScreen(),
+      InvoicesScreen(key: ValueKey('inv$_index')),
       ReportsScreen(key: ValueKey('reports$_index')),
       const SettingsScreen(),
     ];
     return Scaffold(
       body: Row(
         children: [
-          NavigationRail(
-            selectedIndex: _index,
-            onDestinationSelected: (i) => setState(() => _index = i),
-            labelType: NavigationRailLabelType.all,
-            leading: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: _Brand(),
+          LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: IntrinsicHeight(
+                  child: NavigationRail(
+                              selectedIndex: _index,
+                              onDestinationSelected: (i) => setState(() => _index = i),
+                              labelType: NavigationRailLabelType.all,
+                              leading: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                child: _Brand(),
+                              ),
+                              destinations: const [
+                                NavigationRailDestination(icon: Icon(Icons.point_of_sale), label: Text('البيع')),
+                                NavigationRailDestination(icon: Icon(Icons.inventory_2), label: Text('الأصناف')),
+                                NavigationRailDestination(icon: Icon(Icons.people), label: Text('الزبائن')),
+                                NavigationRailDestination(icon: Icon(Icons.local_shipping), label: Text('الموردون')),
+                                NavigationRailDestination(icon: Icon(Icons.receipt_long), label: Text('الفواتير')),
+                                NavigationRailDestination(icon: Icon(Icons.bar_chart), label: Text('التقارير')),
+                                NavigationRailDestination(icon: Icon(Icons.settings), label: Text('الإعدادات')),
+                              ],
+                  ),
+                ),
+              ),
             ),
-            destinations: const [
-              NavigationRailDestination(icon: Icon(Icons.point_of_sale), label: Text('البيع')),
-              NavigationRailDestination(icon: Icon(Icons.inventory_2), label: Text('الأصناف')),
-              NavigationRailDestination(icon: Icon(Icons.people), label: Text('الزبائن')),
-              NavigationRailDestination(icon: Icon(Icons.local_shipping), label: Text('الموردون')),
-              NavigationRailDestination(icon: Icon(Icons.bar_chart), label: Text('التقارير')),
-              NavigationRailDestination(icon: Icon(Icons.settings), label: Text('الإعدادات')),
-            ],
           ),
           const VerticalDivider(width: 1),
           Expanded(child: pages[_index]),
