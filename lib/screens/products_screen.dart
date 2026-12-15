@@ -139,6 +139,7 @@ class _ProductDialogState extends State<_ProductDialog> {
   late final TextEditingController _min;
   late final TextEditingController _unit;
   String? _error;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -163,30 +164,55 @@ class _ProductDialogState extends State<_ProductDialog> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final name = _name.text.trim();
     final price = double.tryParse(_price.text.trim());
     if (name.isEmpty || price == null) {
       setState(() => _error = 'الاسم والسعر مطلوبان');
       return;
     }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     final barcode = _barcode.text.trim();
     final id = widget.product?['id'] as int?;
-    if (barcode.isNotEmpty) {
-      final other = await Db.byBarcode(barcode);
-      if (other != null && other['id'] != id) {
-        setState(() => _error = 'هذا الباركود مستخدم لصنف آخر');
+    try {
+      if (await Db.nameExists(name, exceptId: id)) {
+        setState(() {
+          _error = 'يوجد صنف بنفس الاسم';
+          _saving = false;
+        });
         return;
       }
+      if (barcode.isNotEmpty) {
+        final other = await Db.byBarcode(barcode);
+        if (other != null && other['id'] != id) {
+          setState(() {
+            _error = 'هذا الباركود مستخدم لصنف آخر';
+            _saving = false;
+          });
+          return;
+        }
+      }
+      await Db.saveProduct({
+        'barcode': barcode.isEmpty ? null : barcode,
+        'name': name,
+        'price': price,
+        'cost': double.tryParse(_cost.text.trim()) ?? 0,
+        'stock': double.tryParse(_stock.text.trim()) ?? 0,
+        'min_stock': double.tryParse(_min.text.trim()) ?? 0,
+        'unit': _unit.text.trim().isEmpty ? 'قطعة' : _unit.text.trim(),
+      }, id: id);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = 'تعذر الحفظ: $e';
+          _saving = false;
+        });
+      }
+      return;
     }
-    await Db.saveProduct({
-      'barcode': barcode.isEmpty ? null : barcode,
-      'name': name,
-      'price': price,
-      'cost': double.tryParse(_cost.text.trim()) ?? 0,
-      'stock': double.tryParse(_stock.text.trim()) ?? 0,
-      'min_stock': double.tryParse(_min.text.trim()) ?? 0,
-      'unit': _unit.text.trim().isEmpty ? 'قطعة' : _unit.text.trim(),
-    }, id: id);
     if (mounted) Navigator.pop(context, true);
   }
 
@@ -224,7 +250,10 @@ class _ProductDialogState extends State<_ProductDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
-        FilledButton(onPressed: _save, child: const Text('حفظ')),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: Text(_saving ? 'جارٍ الحفظ...' : 'حفظ'),
+        ),
       ],
     );
   }

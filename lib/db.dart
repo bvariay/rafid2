@@ -184,6 +184,15 @@ class Db {
     }
   }
 
+  static Future<bool> nameExists(String name, {int? exceptId}) async {
+    final db = await instance;
+    final rows = await db.query('products',
+        where: exceptId == null ? 'name = ?' : 'name = ? AND id != ?',
+        whereArgs: exceptId == null ? [name] : [name, exceptId],
+        limit: 1);
+    return rows.isNotEmpty;
+  }
+
   static Future<void> deleteProduct(int id) async {
     final db = await instance;
     await db.delete('products', where: 'id = ?', whereArgs: [id]);

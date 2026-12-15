@@ -78,7 +78,19 @@ class _SalesScreenState extends State<SalesScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  bool _busy = false;
+
   Future<void> _checkout() async {
+    if (_busy || _cart.isEmpty) return;
+    _busy = true;
+    try {
+      await _checkoutInner();
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _checkoutInner() async {
     if (_cart.isEmpty) return;
     if (_method == 'credit' && _customer == null) {
       final c = await pickCustomer(context);

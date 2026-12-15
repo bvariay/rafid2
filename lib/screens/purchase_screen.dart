@@ -118,7 +118,19 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
     }
   }
 
+  bool _busy = false;
+
   Future<void> _save() async {
+    if (_busy || _lines.isEmpty) return;
+    _busy = true;
+    try {
+      await _saveInner();
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _saveInner() async {
     if (_lines.isEmpty) return;
     final paid = double.tryParse(_paid.text.trim()) ?? 0;
     if (paid < _total && _supplierId == null) {
