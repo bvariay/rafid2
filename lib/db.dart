@@ -34,6 +34,7 @@ class DayStats {
 
 class Db {
   static Database? _db;
+  static String? dbPath;
 
   static Future<Database> get instance async {
     final existing = _db;
@@ -41,9 +42,10 @@ class Db {
     sqfliteFfiInit();
     final dir = await getApplicationSupportDirectory();
     final path = p.join(dir.path, 'saed_pos.db');
+    dbPath = path;
     final db = await databaseFactoryFfi.openDatabase(
       path,
-      options: OpenDatabaseOptions(version: 3, onCreate: _create, onUpgrade: _upgrade),
+      options: OpenDatabaseOptions(version: 4, onCreate: _create, onUpgrade: _upgrade),
     );
     _db = db;
     return db;
@@ -83,6 +85,7 @@ class Db {
       )""");
     await _createPhase2(db);
     await _createPhase3(db);
+    await _createPhase4(db);
   }
 
   static Future<void> _upgrade(Database db, int oldVersion, int newVersion) async {
@@ -93,6 +96,36 @@ class Db {
     if (oldVersion < 3) {
       await _createPhase3(db);
     }
+    if (oldVersion < 4) {
+      await _createPhase4(db);
+    }
+  }
+
+  static Future<void> _createPhase4(Database db) async {
+    await db.execute("""
+      CREATE TABLE users(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        pin_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )""");
+    await db.execute("""
+      CREATE TABLE shifts(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_name TEXT NOT NULL,
+        opened_at TEXT NOT NULL,
+        closed_at TEXT NOT NULL,
+        opening_cash REAL NOT NULL,
+        expected_cash REAL NOT NULL,
+        counted_cash REAL NOT NULL,
+        note TEXT
+      )""");
+  }
+
+  static Future<void> close() async {
+    await _db?.close();
+    _db = null;
   }
 
   static Future<void> _createPhase3(Database db) async {
@@ -497,6 +530,88 @@ class Db {
             [l['qty'], l['product_id']]);
       }
       return id;
+    });
+  }
+
+  // ---- users --------------------------------------------------------------------
+  static Future<List<Map<String, Object?>>> users() async {
+    final db = await instance;
+    return db.query('users', orderBy: 'name');
+  }
+
+  static Future<int> addUser(String name, String role, String pinHash) async {
+    final db = await instance;
+    return db.insert('users', {
+      'name': name,
+      'role': role,
+      'pin_hash': pinHash,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
+
+  static Future<void> setUserPin(int id, String pinHash) async {
+    final db = await instance;
+    await db.update('users', {'pin_hash': pinHash}, where: 'id = ?', whereArgs: [id]);
+  }
+
+  static Future<void> deleteUser(int id) async {
+    final db = await instance;
+    await db.delete('users', where: 'id = ?', whereArgs: [id]);
+  }
+
+  static Future<int> ownerCount() async {
+    final db = await instance;
+    final r = await db.rawQuery("SELECT COUNT(*) AS c FROM users WHERE role = 'owner'");
+    return (r.first['c'] as num).toInt();
+  }
+
+  // ---- cash drawer / shifts -----------------------------------------------------
+  static Future<Map<String, Object?>?> lastShift() async {
+    final db = await instance;
+    final rows = await db.query('shifts', orderBy: 'id DESC', limit: 1);
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  static Future<List<Map<String, Object?>>> shifts({int limit = 50}) async {
+    final db = await instance;
+    return db.query('shifts', orderBy: 'id DESC', limit: limit);
+  }
+
+  static Future<Map<String, double>> shiftSummary(String since) async {
+    final db = await instance;
+    Future<double> one(String sql) async {
+      final r = await db.rawQuery(sql, [since]);
+      return (r.first['v'] as num).toDouble();
+    }
+
+    return {
+      'cashSales': await one("SELECT COALESCE(SUM(total),0) AS v FROM sales WHERE method = 'cash' AND created_at > ?"),
+      'cashReturns': await one(
+          "SELECT COALESCE(SUM(r.total),0) AS v FROM sale_returns r JOIN sales s ON s.id = r.sale_id WHERE s.method = 'cash' AND r.created_at > ?"),
+      'customerPayments': await one("SELECT COALESCE(SUM(amount),0) AS v FROM customer_payments WHERE created_at > ?"),
+      'purchasesPaid': await one("SELECT COALESCE(SUM(paid),0) AS v FROM purchases WHERE created_at > ?"),
+      'supplierPayments': await one("SELECT COALESCE(SUM(amount),0) AS v FROM supplier_payments WHERE created_at > ?"),
+      'invoices': await one("SELECT COUNT(*) AS v FROM sales WHERE created_at > ?"),
+    };
+  }
+
+  static Future<void> saveShift({
+    required String userName,
+    required String openedAt,
+    required double opening,
+    required double expected,
+    required double counted,
+    required String note,
+  }) async {
+    final db = await instance;
+    await db.insert('shifts', {
+      'user_name': userName,
+      'opened_at': openedAt,
+      'closed_at': DateTime.now().toIso8601String(),
+      'opening_cash': opening,
+      'expected_cash': expected,
+      'counted_cash': counted,
+      'note': note.isEmpty ? null : note,
     });
   }
 }

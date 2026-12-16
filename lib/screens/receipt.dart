@@ -12,6 +12,7 @@ import 'package:pdf/widgets.dart' as pw;
 import '../app_state.dart';
 import '../db.dart';
 import '../fmt.dart';
+import '../session.dart';
 import '../widgets.dart';
 
 /// Shows the invoice with print (PDF) and return actions.
@@ -139,7 +140,7 @@ class _ReceiptDialogState extends State<_ReceiptDialog> {
       actionsOverflowButtonSpacing: 6,
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق')),
-        if (sale != null)
+        if (sale != null && Session.canReturn)
           OutlinedButton.icon(
               onPressed: _busy ? null : _return,
               icon: const Icon(Icons.undo),

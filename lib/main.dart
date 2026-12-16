@@ -6,7 +6,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:sqlite3/open.dart';
 
 import 'app_state.dart';
+import 'screens/login_screen.dart';
 import 'screens/shell.dart';
+import 'session.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,7 +45,10 @@ class SaedPosApp extends StatelessWidget {
           colorSchemeSeed: const Color(0xFF0F766E),
           visualDensity: VisualDensity.comfortable,
         ),
-        home: const Shell(),
+        home: ValueListenableBuilder<AppUser?>(
+          valueListenable: Session.user,
+          builder: (context, user, _) => user == null ? const LoginScreen() : const Shell(),
+        ),
       ),
     );
   }
